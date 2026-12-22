@@ -12,7 +12,7 @@ that page.
 <p align="center">
   <a href="https://www.npmjs.com/package/@ds-hu/dsh-better-search"><img alt="npm" src="https://img.shields.io/npm/v/@ds-hu/dsh-better-search?color=2E7DD1"></a>
   <a href="https://github.com/ds-hu/dsh-better-search/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-2E7DD1"></a>
-  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A520.19-2E7DD1">
+  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.22-2E7DD1">
   <a href="https://github.com/ds-hu/dsh-better-search/blob/main/README.zh-CN.md">中文</a>
 </p>
 
@@ -37,7 +37,11 @@ that page.
   keep DSH's own fetch provider, or pin any of the 13 fetch-capable services.
 - **No fighting with DSH's own settings** — change the switch on the official **网页搜索** page and the
   panel follows it (and says so) without dropping your page-fetch mode; a pin left behind by a
-  removed service is healed automatically.
+  removed service is healed automatically. Picking **Automatic** there makes the panel explain why it
+  pins a shipped service instead: this plugin registers several providers, and DSH's automatic
+  resolution reports `WEB_PROVIDER_AMBIGUOUS` in that case.
+- **Named in DSH's own menus** — the **Web search and fetch** page lists this plugin's services by
+  their service name, not by the internal `better-search/svc_…` id.
 - **Native plugin page first, sidebar optional** — manage everything from **Plugins → Search
   services → the module row**. The sidebar entry is a separate module with its own **Sidebar entry**
   switch (on by default, applied live): turn it off to keep the sidebar clean; the plugin page is
@@ -62,6 +66,9 @@ that page.
 | **Multi-key rotation** — masked list, reveal, delete, batch paste. | **Add a provider** — pick one of 26 types; fields adapt to the provider. |
 
 ## Install
+
+**Requires** DSH `0.3.0-rc.4+` (`engines.dsh`) and Node `^24.22.3 || >=26.13.1`. Older releases are
+rejected during install/activation by DSH's version check instead of failing after load.
 
 ```sh
 # npm

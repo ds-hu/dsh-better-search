@@ -13,6 +13,7 @@ import { after, beforeEach, describe, it } from 'node:test';
 
 import { API_PREFIX, createApi } from '../lib/api.js';
 import { PROVIDERS, providerOf } from '../lib/catalog.js';
+import { apply as applyPlugin } from '../lib/index.js';
 import { createRegistry } from '../lib/registry.js';
 import { createStore, DEFAULT_COMMON, DEFAULT_UI, maskKey } from '../lib/store.js';
 
@@ -32,6 +33,26 @@ function fakeHarness() {
       Object.assign(settingsState.value, patch);
       settingsState.revision += 1;
     },
+    mutate: async (ns, ops, revision) => {
+      updates.push({ ns, ops, revision });
+      for (const op of ops) {
+        if (op.op === 'unset') delete settingsState.value[op.path[0]];
+        else if (op.op === 'set') settingsState.value[op.path[0]] = op.value;
+      }
+      settingsState.revision += 1;
+    },
+  };
+  // Shipped providers the deployment registers. `ctx.web.listProviders` is how
+  // 0.3.0 exposes them; the plugin uses it to avoid pinning an id that is absent.
+  const official = {
+    search: [
+      { id: 'deepseek-search-api', title: 'DeepSeek Search API' },
+      { id: 'deepseek-official', title: 'DeepSeek server-side search' },
+    ],
+    fetch: [
+      { id: 'deepseek-fetch-api', title: 'DeepSeek Fetch API' },
+      { id: 'http', title: 'Direct fetch' },
+    ],
   };
   const web = {
     registerSearchProvider(provider) {
@@ -44,12 +65,20 @@ function fakeHarness() {
       fetch.set(provider.id, provider);
       return () => fetch.delete(provider.id);
     },
+    listProviders() {
+      const dynamic = (providers) => [...providers.values()].map((provider) => ({
+        id: provider.id,
+        ...provider.title === undefined ? {} : { title: provider.title },
+        ...provider.description === undefined ? {} : { description: provider.description },
+      }));
+      return { search: [...official.search, ...dynamic(search)], fetch: [...official.fetch, ...dynamic(fetch)] };
+    },
   };
   const ctx = {
     get: (name) => (name === 'web' ? web : name === 'settings' ? settings : undefined),
     logger: { info() {}, warn() {}, error() {} },
   };
-  return { ctx, search, fetch, updates, settingsState };
+  return { ctx, web, search, fetch, updates, settingsState, official };
 }
 
 /** Minimal request object matching what `readBody` consumes. */
@@ -208,6 +237,24 @@ describe('dsh-better-search host', () => {
     assert.equal(result.content, 'answer text');
     assert.equal(result.sources.length, 1);
     assert.equal(provider.available(), true);
+  });
+
+  it('publishes provider metadata for the DSH provider menus', async () => {
+    const created = await call({
+      method: 'POST',
+      path: '/services',
+      body: { type: 'tavily', keys: ['tvly-1'], name: '我的 Tavily' },
+    });
+    const providerId = `better-search/${created.json.services[0].id}`;
+    for (const provider of [harness.search.get(providerId), harness.fetch.get(providerId)]) {
+      assert.equal(provider.title, '我的 Tavily');
+      assert.equal(typeof provider.description, 'object');
+      assert.match(provider.description.zh, /Tavily/u);
+      assert.match(provider.description.en, /Tavily/u);
+    }
+    const listed = harness.web.listProviders();
+    assert.equal(listed.search.find((provider) => provider.id === providerId).title, '我的 Tavily');
+    assert.equal(typeof listed.fetch.find((provider) => provider.id === providerId).description.en, 'string');
   });
 
   it('runs a pinned fetch provider through ctx.web', async () => {
@@ -549,6 +596,82 @@ describe('dsh-better-search host', () => {
     assert.equal(bootHarness.settingsState.value.searchProvider, 'deepseek-search-api');
     assert.equal(bootRegistry.state().selectedId, 'builtin:deepseek-search-api');
     bootRegistry.dispose();
+  });
+
+  it('adopts a cleared search field as the shipped provider', async () => {
+    await call({ method: 'POST', path: '/services', body: { type: 'tavily', keys: ['tvly-1'] } });
+    delete harness.settingsState.value.searchProvider;
+    const drifted = await call({ path: '/state' });
+    assert.equal(drifted.json.drift.search.kind, 'unset');
+    const reconciled = await call({ method: 'POST', path: '/reconcile' });
+    assert.equal(reconciled.json.notice.code, 'search-auto');
+    assert.equal(reconciled.json.selectedId, 'builtin:deepseek-search-api');
+    assert.equal(harness.settingsState.value.searchProvider, 'deepseek-search-api');
+    assert.equal(reconciled.json.pin.ok, true);
+  });
+
+  it('clears the search pin when no shipped provider is registered', async () => {
+    harness.web.listProviders = () => ({ search: [], fetch: [...harness.official.fetch] });
+    harness.settingsState.value.searchProvider = 'better-search/svc_missing';
+    const reconciled = await call({ method: 'POST', path: '/reconcile' });
+    assert.equal(reconciled.json.notice.code, 'search-auto-ambiguous');
+    assert.equal(reconciled.json.selectedId, '');
+    assert.equal('searchProvider' in harness.settingsState.value, false);
+    assert.equal(reconciled.json.pin.ok, false);
+    assert.match(reconciled.json.pin.error, /AMBIGUOUS/u);
+  });
+
+  it('restores an unset fetch provider by unsetting instead of writing an empty string', async () => {
+    delete harness.settingsState.value.fetchProvider;
+    const created = await call({ method: 'POST', path: '/services', body: { type: 'tavily', keys: ['tvly-1'] } });
+    const id = created.json.services[0].id;
+    await call({ method: 'PUT', path: '/fetch', body: { mode: 'service', serviceId: id } });
+    assert.equal(harness.settingsState.value.fetchProvider, `better-search/${id}`);
+    const writesBefore = harness.updates.length;
+    const official = await call({ method: 'PUT', path: '/fetch', body: { mode: 'official' } });
+    assert.equal(official.status, 200);
+    assert.equal(official.json.fetch.mode, 'official');
+    assert.equal('fetchProvider' in harness.settingsState.value, false);
+    const writes = harness.updates.slice(writesBefore);
+    assert.equal(writes.some((write) => write.patch !== undefined && write.patch.fetchProvider === ''), false);
+    assert.equal(writes.filter((write) => (write.ops ?? []).some((op) => op.op === 'unset' && op.path[0] === 'fetchProvider')).length, 1);
+  });
+
+  it('reads a legacy empty string as unset', async () => {
+    harness.settingsState.value.fetchProvider = '';
+    const state = await call({ path: '/state' });
+    assert.equal(state.json.drift.fetch, null);
+    assert.equal(state.json.fetch.providerId, '');
+    const writesBefore = harness.updates.length;
+    await call({ method: 'POST', path: '/reconcile' });
+    assert.equal(harness.updates.length, writesBefore, 'an empty fetch field is not a change to write');
+  });
+
+  it('registers the panel route behind the required auth policy', async () => {
+    const previous = process.env.DSH_HOME;
+    process.env.DSH_HOME = dir;
+    try {
+      const routes = [];
+      const hostCtx = {
+        get: (name) => harness.ctx.get(name),
+        logger: { info() {}, warn() {}, error() {} },
+        webServer: {
+          register(route) {
+            routes.push(route);
+            return () => undefined;
+          },
+        },
+      };
+      const dispose = await applyPlugin(hostCtx);
+      assert.equal(routes.length, 1);
+      assert.equal(routes[0].kind, 'prefix');
+      assert.equal(routes[0].path, API_PREFIX);
+      assert.equal(routes[0].auth, 'required');
+      await dispose();
+    } finally {
+      if (previous === undefined) delete process.env.DSH_HOME;
+      else process.env.DSH_HOME = previous;
+    }
   });
 
   it('adopts an external fetch provider change', async () => {

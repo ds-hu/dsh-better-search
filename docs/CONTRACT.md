@@ -284,7 +284,7 @@ The plain value is only ever returned by the `reveal` endpoint.
 Pin rules for fetch:
 
 - `official` → write `fetchProvider` back to the value DSH had when the plugin loaded
-  (captured at startup, `""` when unset).
+  (captured at startup; when it had no value, unset the field again — never `""`).
 - `follow` → the selected search entry's provider id when that service has a fetch
   adapter, otherwise no write (official).
 - `service` → `better-search/<serviceId>` when it has a fetch adapter, else 400
@@ -527,3 +527,30 @@ There is no `settings.section` / `settings.section.icon` registration any more; 
 panel keeps only the built-in inventory. `apply()` still mounts the sidebar module optimistically,
 reads `GET /state` once, and reconciles `ui.sidebarPanel`; the native plugin page remains
 available when the optional sidebar module is off.
+
+---
+
+# v0.6 — DSH 0.3.0 adaptation
+
+No HTTP shape, store shape, or provider-id change. These are the frozen Host obligations for DSH
+`0.3.0-rc.4` and later:
+
+- **Route auth.** The panel route registers with `auth: 'required'`. 0.3.0 added the field and
+  defaults it to `required`; stating it explicitly keeps the API cookie-authenticated and
+  same-origin even if that default changes again.
+- **Provider metadata.** Every registered provider carries `title` (the service name) and a
+  `{ zh, en }` `description`. DSH's own **网页搜索与获取** menus fall back to the raw id for
+  providers that omit the title.
+- **No empty-string writes.** `web.searchProvider` and `web.fetchProvider` are never written as
+  `""`. Clearing a field is `settings.mutate('web', [{ op: 'unset', path: [field] }])`; the
+  effective value is read back and a remaining composed value is reported as a pin failure. An
+  existing `""` is read as unset, because DSH resolves it to
+  `WEB_PROVIDER_CONFIGURED_MISSING`.
+- **Automatic selection.** When DSH's own page clears `searchProvider`, `reconcile()` re-pins a
+  shipped provider that `ctx.web.listProviders()` reports as registered and returns notice
+  `search-auto`; when none is registered it leaves the field unset, returns
+  `search-auto-ambiguous`, and sets `pin.ok = false` (several registered providers would make
+  `ctx.web` throw `WEB_PROVIDER_AMBIGUOUS`). A stale `better-search/*` pin follows the same rule
+  and reports `search-healed`.
+- **Version range.** `engines.dsh` is `^0.3.0-rc.4`; `engines.node` matches DSH's
+  `^24.22.3 || >=26.13.1`.

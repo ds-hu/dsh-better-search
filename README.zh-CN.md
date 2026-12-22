@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@ds-hu/dsh-better-search"><img alt="npm" src="https://img.shields.io/npm/v/@ds-hu/dsh-better-search?color=2E7DD1"></a>
   <a href="https://github.com/ds-hu/dsh-better-search/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-2E7DD1"></a>
-  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A520.19-2E7DD1">
+  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.22-2E7DD1">
   <a href="https://github.com/ds-hu/dsh-better-search/blob/main/README.md">English</a>
 </p>
 
@@ -33,7 +33,11 @@
 - **网页抓取也能选服务商** —— 跟随当前搜索服务、保留 DSH 官方提供方，或指定 13 家支持抓取的
   服务商之一。
 - **不和官方设置打架** —— 在官方「网页搜索」页拨开关时，面板会自动跟随并给出提示，同时保留你选择的
-  抓取方式；服务被删除后残留的选择会被自动修复。
+  抓取方式；服务被删除后残留的选择会被自动修复。在官方页选「自动选择」时，面板会说明为什么重新
+  钉住一个官方服务商：本插件会注册多个 provider，DSH 的自动选择在这种情形下会报
+  `WEB_PROVIDER_AMBIGUOUS`。
+- **在 DSH 自己的菜单里有名字** —— 官方「网页搜索与获取」页的服务商菜单会以服务名列出本插件的
+  服务，不再是 `better-search/svc_…` 这样的内部 id。
 - **原生插件页优先，侧边栏可选** —— 管理页面默认在 **插件 → 搜索服务 → 模块行**。侧边栏入口是一个
   独立模块，有自己的「侧边栏入口」开关（默认开启、即时生效）：关掉它可以让侧边栏保持清爽，插件页
   始终可用。
@@ -57,6 +61,9 @@
 | **多 Key 轮询** —— 掩码列表、查看、删除、批量粘贴。 | **添加服务商** —— 26 种类型任选，字段随服务商变化。 |
 
 ## 安装
+
+**要求**：DSH `0.3.0-rc.4+`（`engines.dsh`）、Node `^24.22.3 || >=26.13.1`。版本不满足时会在
+安装/启用阶段被 DSH 的插件版本校验拦住，而不是加载后才失效。
 
 ```sh
 # npm

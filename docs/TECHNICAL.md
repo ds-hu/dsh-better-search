@@ -25,11 +25,13 @@ Registration returns a disposer bound to the calling fiber, so a plugin can add 
 and lose them on dispose. That is exactly the shape this feature needs: no fork of `dsh-web`, no
 replacement of `dsh-tool-web`, no new tool for the model.
 
-The one thing the seam cannot do is **enumerate** providers — there is no `listSearchProviders()`.
-The plugin therefore keeps its own catalog (`lib/catalog.js`) and knows the two shipped DeepSeek
-providers by id (`deepseek-official`, `deepseek-search-api`) to render them as built-in cards. A
-duplicate provider id is impossible here because every dynamic id is namespaced
-(`better-search/<serviceId>`).
+The seam can also **enumerate** registrations through `listProviders()`, which DSH 0.3.0 exposes on
+the service (the plugin's first version assumed it did not exist). The plugin still keeps its own
+catalog (`lib/catalog.js`) for the 26 provider types and renders the shipped DeepSeek providers as
+built-in cards, but the heal path asks `listProviders()` before pinning: writing a shipped id that
+this deployment never registered makes every search fail with
+`WEB_PROVIDER_CONFIGURED_MISSING`. A duplicate provider id is impossible here because every dynamic
+id is namespaced (`better-search/<serviceId>`).
 
 Provider choice itself is resolved at call time by `ctx.web`:
 
@@ -313,11 +315,40 @@ Visual source of truth: the approved design mockup plus
 `docs/reference/kelivo-ui-spec.md` (numeric extraction from Kelivo). Kelivo's fetch slice is omitted:
 no fetch-mode row, no fetch badge on cards, no fetch-related copy.
 
+## DSH 0.3.0 compatibility
+
+The plugin no longer inherits Host defaults that changed in 0.3.0; each one is stated explicitly.
+
+- **Route auth.** `WebRoute.auth` was added in 0.3.0 and defaults to `required`. The panel API
+  registers with `auth: 'required'` so it keeps answering the same-origin browser fetch (which
+  carries the DSH session cookie) but cannot be opened anonymously. An unauthenticated `curl` gets
+  `401 unauthorized`, which is the intended shape — non-browser clients need a session.
+- **Provider metadata.** `registerSearchProvider` / `registerFetchProvider` now receive
+  `title` (the service name) and `description` (`{zh, en}`). DSH's own **网页搜索与获取** page lists
+  registered providers by `title ?? id`; without it the menu showed `better-search/svc_…`. DSH does
+  not filter that menu by `available()`, so disabled services are listed too — by design, so the user
+  can see and re-enable them.
+- **Clearing a field.** `web.searchProvider` / `web.fetchProvider` are never written as `""`: DSH
+  resolves an id it cannot find to `WEB_PROVIDER_CONFIGURED_MISSING`, so `""` breaks search and
+  fetch. `writeWebField()` sends `settings.mutate('web', [{op: 'unset', path: [field]}])` instead,
+  reads the effective value back, and reports a failure when a composed layer still provides it.
+  `webField()` also reads a legacy `""` as unset.
+- **Automatic selection.** DSH's menu clears the field when the chosen provider equals the composed
+  value. `reconcile()` then re-pins a shipped provider that `listProviders()` reports as registered
+  (`notice: search-auto`). When none is registered it leaves the field unset, returns
+  `search-auto-ambiguous`, and sets `pin.ok = false`: with several usable providers registered, an
+  unset field makes `ctx.web` throw `WEB_PROVIDER_AMBIGUOUS`, so the panel must ask for an explicit
+  service rather than pretending automatic works.
+- **Version range.** `engines.dsh: "^0.3.0-rc.4"` rejects unverified Host majors; `engines.node`
+  matches DSH's own range (`^24.22.3 || >=26.13.1`).
+
 ## Failure modes
 
 | Symptom | Cause | Where |
 |---|---|---|
 | Panel shows "无法写入 web.searchProvider" banner | profile patch unwritable / settings row missing | `state.pin.error` |
+| Panel shows "无法清除 web.fetchProvider：组合层仍提供 …" | a bundle/patch layer also sets the field, so `unset` exposes that value | `writeWebField()` read-back |
+| Search fails `WEB_PROVIDER_AMBIGUOUS` | no pin and more than one usable provider (usual cause: another plugin also registers providers) | pick a service card |
 | Search fails `WEB_PROVIDER_CONFIGURED_MISSING` | pinned provider was not registered (adapter missing, or plugin disabled before restore) | `registry.sync()` |
 | Search fails `WEB_PROVIDER_CONFIGURED_UNAVAILABLE` | service lost its key or instance URL | `serviceReady()` |
 | Test always "连接失败" with 401 | wrong key — the provider's message is shown as-is | adapter `HttpFailure` |
@@ -331,14 +362,17 @@ no fetch-mode row, no fetch badge on cards, no fetch-related copy.
 
 - `test/host.test.mjs` — store, registry and router against a fake `ctx.web` / `ctx.settings`:
   provider registration, pinning, delete fallback, clamping, cross-origin fence, brand serving,
-  unload restore, reload from disk, the v3 `ui` preference (37 cases).
+  unload restore, reload from disk, the v3 `ui` preference, route auth, provider metadata and the
+  unset/auto heals (43 cases).
 - `test/adapters.test.mjs` — per-family mapping with a fake `fetch`: happy path, count clamp,
   `maxResults` slice, non-2xx → `HttpFailure`, empty results (29 cases).
+- `test/fetch.test.mjs` — the 13 fetch adapters and their content mapping (28 cases).
 - `test/client-smoke.mjs` — module format, the native `plugins.row.config` registration and its
   key against `cordis.patch.yml`, the live sidebar-module switch, the config-variant switch row,
   zh/en dictionaries, CSS idempotence,
   `lib/client.css` ↔ inline stylesheet parity, helper behaviour, icon shape.
 
+The acceptance gate is GitHub Actions (`.github/workflows/check.yml`, Node 24, `npm run check`).
 Tests are offline by construction: adapters receive their `fetch` through
 `lib/search/http.js`'s `setFetchForTests`, and the Host tests never mount a real profile.
 
@@ -352,7 +386,10 @@ therefore treats the pinned field as an *observation*, not an assumption:
   made while the plugin was disabled is adopted instead of overwritten.
 - `reconcile()` (also `POST /reconcile`) adopts external values into the store and
   only writes when healing (`better-search/*` pointing at a missing service, or a
-  cleared field) or when re-asserting a preserved fetch mode. It never overwrites a
+  cleared field) or when re-asserting a preserved fetch mode. A cleared field is
+  re-pinned to a shipped provider that `listProviders()` reports as registered
+  (`search-auto`); with none registered the field stays unset and the notice
+  `search-auto-ambiguous` explains the ambiguity risk. It never overwrites a
   provider owned by another plugin; it reports `foreign` and deselects instead.
 - The fetch mode is a preference independent of the search selection. The official
   switch stages `searchProvider` and `fetchProvider` in **one** settings mutation,
@@ -369,7 +406,8 @@ therefore treats the pinned field as an *observation*, not an assumption:
   distinct drift value, then shows a localized notice. `POST /select` and
   `PUT /fetch` clear the notice.
 - `ensureOriginalFetchProvider()` sanitizes the captured baseline, so an offline
-  uninstall cannot make `restore()` write a provider id that no longer exists.
+  uninstall cannot make `restore()` write a provider id that no longer exists; an
+  unset baseline is restored by unsetting the field again, never by writing `""`.
 
 Residue: the plugin writes only `$DSH_HOME/better-search/` (plus the two provider
 fields, restored on unload). `bin/better-search.mjs clean --yes` removes the store;
